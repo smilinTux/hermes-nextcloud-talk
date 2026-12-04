@@ -1,7 +1,7 @@
 name: nextcloud-talk-platform
 label: Nextcloud Talk
 kind: platform
-version: 1.18.0
+version: 1.18.1
 description: >
   Two Nextcloud Talk connectors for Hermes Agent in one plugin: a webhook
   bot (Nextcloud Talk Bot API, HMAC-signed) and a real Nextcloud user
@@ -117,6 +117,13 @@ optional_env:
       Talk's own ceiling is 30). Lower this if something in front of
       Hermes has its own shorter read/proxy timeout.
     prompt: "Long-poll timeout seconds (user mode, default 25)"
+    password: false
+  - name: NEXTCLOUD_TALK_RESUME_MAX_AGE
+    description: >-
+      User mode: after a restart, resume each room from the last message
+      handled before it, if that was at most this many seconds ago
+      (default 86400). 0 starts at the newest message, as before 1.18.1.
+    prompt: "Resume window seconds (user mode, default 86400)"
     password: false
   # -- Shared --
   - name: NEXTCLOUD_TALK_MODE

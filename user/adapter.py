@@ -108,9 +108,10 @@ except ImportError:
 from gateway.config import Platform, PlatformConfig
 
 try:  # package import (plugin and tests both load ``user`` as a package)
-    from . import access, livedocs, pollstate, textstyle, threadsmode, workspace
+    from . import access, cursorstate, livedocs, pollstate, textstyle, threadsmode, workspace
 except ImportError:  # pragma: no cover - loaded as a loose module
     import access  # type: ignore
+    import cursorstate  # type: ignore
     import livedocs  # type: ignore
     import pollstate  # type: ignore
     import textstyle  # type: ignore
@@ -219,6 +220,12 @@ JOIN_CATCHUP_LIMIT = 50
 # Slack for clock skew between this host and the Talk server (or, for a
 # federated room, the host server) when comparing message timestamps.
 JOIN_CATCHUP_GRACE_SECONDS = 10.0
+# After a restart each room resumes from the cursor saved before it went down
+# (user/cursorstate.py), so messages posted meanwhile are not skipped. A cursor
+# older than this is not resumed: answering day-old mentions in bulk would
+# surprise more than it helps. 0 turns resuming off (the old behaviour).
+RESUME_MAX_AGE_ENV = "NEXTCLOUD_TALK_RESUME_MAX_AGE"
+DEFAULT_RESUME_MAX_AGE = 24 * 3600
 DEDUP_MAX_SIZE = 2000
 DEDUP_WINDOW_SECONDS = 600
 RECONNECT_BACKOFF = [2, 5, 10, 30, 60]
@@ -1150,6 +1157,16 @@ class NextcloudTalkUserAdapter(BasePlatformAdapter):
         self._max_rooms: int = int(
             extra.get("max_rooms") or os.getenv("NEXTCLOUD_TALK_MAX_ROOMS", DEFAULT_MAX_ROOMS)
         )
+        _resume_raw = extra.get("resume_max_age_seconds")
+        if _resume_raw is None:
+            _resume_raw = os.getenv(RESUME_MAX_AGE_ENV, "")
+        try:
+            self._resume_max_age: float = max(0.0, float(_resume_raw)) if str(_resume_raw).strip() \
+                else float(DEFAULT_RESUME_MAX_AGE)
+        except ValueError:
+            self._resume_max_age = float(DEFAULT_RESUME_MAX_AGE)
+        # room token -> (last handled X-Chat-Last-Given, when); loaded on first use
+        self._cursors: Optional[Dict[str, Tuple[int, float]]] = None
         _working_reaction_raw = extra.get("working_reaction")
         if _working_reaction_raw is None:
             _working_reaction_raw = os.environ.get(WORKING_REACTION_ENV)
@@ -1540,7 +1557,10 @@ class NextcloudTalkUserAdapter(BasePlatformAdapter):
             if catchup_since is not None:
                 last_given = await self._catchup_cursor(token, catchup_since)
             if last_given is None:
+                last_given = self._resume_cursor(token)
+            if last_given is None:
                 last_given = await self._baseline_last_given(token)
+                self._remember_cursor(token, last_given)
         except asyncio.CancelledError:
             return
         except Exception as e:
@@ -1549,7 +1569,10 @@ class NextcloudTalkUserAdapter(BasePlatformAdapter):
 
         while self._running:
             try:
-                last_given = await self._long_poll_once(token, last_given)
+                next_given = await self._long_poll_once(token, last_given)
+                if next_given != last_given:
+                    self._remember_cursor(token, next_given)
+                last_given = next_given
                 backoff_idx = 0
             except asyncio.CancelledError:
                 return
@@ -1565,6 +1588,39 @@ class NextcloudTalkUserAdapter(BasePlatformAdapter):
                     await asyncio.sleep(RECONNECT_BACKOFF[backoff_idx])
                 except asyncio.CancelledError:
                     return
+
+    # -- Read cursors kept across restarts ----------------------------------
+
+    def _cursor_state_path(self):
+        return cursorstate.state_path(self._server, self._username)
+
+    def _resume_cursor(self, token: str) -> Optional[int]:
+        """Saved cursor for *token* if recent enough to resume from, else None."""
+        if self._resume_max_age <= 0:
+            return None
+        if self._cursors is None:
+            self._cursors = cursorstate.load(self._cursor_state_path())
+        saved = self._cursors.get(token)
+        if not saved:
+            return None
+        cursor, saved_at = saved
+        age = time.time() - saved_at
+        if age > self._resume_max_age:
+            logger.info("[%s] Room %s: saved cursor is %.0f h old, starting at the newest message",
+                        self.name, token, age / 3600)
+            return None
+        logger.info("[%s] Room %s: resuming after message %s (saved %.0f s ago)",
+                    self.name, token, cursor, age)
+        return cursor
+
+    def _remember_cursor(self, token: str, cursor: int) -> None:
+        """Record the last handled message id of *token* (written at once, best effort)."""
+        if self._resume_max_age <= 0 or not cursor or cursor <= 0:
+            return
+        if self._cursors is None:
+            self._cursors = cursorstate.load(self._cursor_state_path())
+        self._cursors[token] = (int(cursor), time.time())
+        cursorstate.save(self._cursor_state_path(), self._cursors)
 
     async def _catchup_cursor(self, token: str, since: float) -> Optional[int]:
         """Cursor for a room joined after startup; None falls back to the baseline."""

@@ -446,6 +446,16 @@ before *that* timeout comes back as a connection error instead of a plain
 `NEXTCLOUD_TALK_LONG_POLL_TIMEOUT` a few seconds under your front door's
 timeout (or raise it back to `30` if nothing sits in front of Hermes).
 
+### Messages sent while Hermes was down (user mode)
+
+The adapter saves, per room, the last message it handled
+(`$HERMES_HOME/nctalk/cursors-<account>.json`, or under
+`NEXTCLOUD_TALK_STATE_DIR`). After a restart, an update or a crash each room
+resumes from there, so a mention posted meanwhile is answered. A saved
+position older than `NEXTCLOUD_TALK_RESUME_MAX_AGE` seconds (default
+`86400`) is not resumed and the room starts at its newest message; `0` turns
+resuming off. A missing or unreadable file falls back to the newest message.
+
 ### Team roles from Nextcloud profiles (user mode)
 
 Define each agent's job on the team in Nextcloud, not on the agent's host. The

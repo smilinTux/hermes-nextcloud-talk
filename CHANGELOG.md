@@ -4,6 +4,18 @@ All notable changes to this project are documented here. Versioning follows
 [Semantic Versioning](https://semver.org/); the version tracked is the
 combined plugin's (`plugin.yaml` at the repo root).
 
+## [1.18.1] - 2026-12-03
+
+### Fixed
+
+- Messages posted while the gateway was down (a restart, an update, a crash)
+  are no longer skipped in user mode. Each room's last handled message id is
+  saved (`$HERMES_HOME/nctalk/cursors-<account>.json`) and the room resumes
+  from it on the next start instead of from the newest message. A saved
+  position older than `NEXTCLOUD_TALK_RESUME_MAX_AGE` (default 24 h) is not
+  resumed; `0` restores the old behaviour. Rooms joined while running keep
+  the 1.17.2 catch-up.
+
 ## [1.18.0] - 2026-11-25
 
 Fixes for the Hermes plugin catalog review (NousResearch/hermes-agent#158275).

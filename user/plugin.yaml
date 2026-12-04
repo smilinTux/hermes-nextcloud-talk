@@ -69,6 +69,13 @@ optional_env:
       own shorter read/proxy timeout.
     prompt: "Long-poll timeout seconds (default 25)"
     password: false
+  - name: NEXTCLOUD_TALK_RESUME_MAX_AGE
+    description: >-
+      After a restart, resume each room from the last message handled
+      before it, if that was at most this many seconds ago (default 86400).
+      0 starts at the newest message, as before.
+    prompt: "Resume window seconds (default 86400)"
+    password: false
   - name: NEXTCLOUD_TALK_WORKING_REACTION
     description: >-
       Reaction added to a message while a turn is being processed and
