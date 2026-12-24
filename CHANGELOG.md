@@ -4,6 +4,23 @@ All notable changes to this project are documented here. Versioning follows
 [Semantic Versioning](https://semver.org/); the version tracked is the
 combined plugin's (`plugin.yaml` at the repo root).
 
+## [1.18.1] - 2026-12-23
+
+### Fixed
+
+- **Rejoining a room no longer replays its history.** A hub redeploy answers 404
+  for a moment, which stops every room poll; the rooms are then rediscovered. If
+  the "newest message" lookup failed right then (DNS, 5xx), the cursor fell back
+  to 0 and the agent answered the room from its first message, old instructions
+  included. The lookup is now retried until it succeeds, and a room that comes
+  back resumes from the last message read, so messages sent during the outage
+  are answered and nothing older is.
+
+### Added
+
+- `NEXTCLOUD_TALK_MAX_MESSAGE_AGE_HOURS` (default 24, 0 = off): a message older
+  than this never starts a turn, whatever the cursor says.
+
 ## [1.18.0] - 2026-11-25
 
 Fixes for the Hermes plugin catalog review (NousResearch/hermes-agent#158275).

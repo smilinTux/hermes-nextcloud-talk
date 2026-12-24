@@ -222,6 +222,11 @@ JOIN_CATCHUP_GRACE_SECONDS = 10.0
 DEDUP_MAX_SIZE = 2000
 DEDUP_WINDOW_SECONDS = 600
 RECONNECT_BACKOFF = [2, 5, 10, 30, 60]
+# Last line of defence against a history replay: a message older than this never
+# starts a turn, whatever the cursor says. Long enough to answer what came in
+# during an overnight outage. 0 turns the limit off.
+MAX_MESSAGE_AGE_ENV = "NEXTCLOUD_TALK_MAX_MESSAGE_AGE_HOURS"
+DEFAULT_MAX_MESSAGE_AGE_HOURS = 24.0
 WATCH_FLUSH_INTERVAL_SECONDS = 900  # review buffered "watch" rooms every 15 min
 
 # Federation invitation states (Talk's federation API). Only ever act on a
@@ -1161,6 +1166,11 @@ class NextcloudTalkUserAdapter(BasePlatformAdapter):
         self._room_tasks: Dict[str, asyncio.Task] = {}
         # Time of the previous successful room-list read (None until the first pass).
         self._rooms_listed_at: Optional[float] = None
+        # room token -> last message id read. Outlives the poll task, so a room
+        # that comes back (hub redeploy, 404) resumes there.
+        self._room_cursors: Dict[str, int] = {}
+        self._max_message_age: float = 3600 * float(
+            os.getenv(MAX_MESSAGE_AGE_ENV, "").strip() or DEFAULT_MAX_MESSAGE_AGE_HOURS)
         self._room_meta: Dict[str, Dict[str, Any]] = {}
         self._seen_messages: Dict[str, float] = {}
         self._watch_buffers: Dict[str, List[MessageEvent]] = {}
@@ -1535,21 +1545,14 @@ class NextcloudTalkUserAdapter(BasePlatformAdapter):
 
     async def _poll_room(self, token: str, catchup_since: Optional[float] = None) -> None:
         backoff_idx = 0
-        try:
-            last_given = None
-            if catchup_since is not None:
-                last_given = await self._catchup_cursor(token, catchup_since)
-            if last_given is None:
-                last_given = await self._baseline_last_given(token)
-        except asyncio.CancelledError:
-            return
-        except Exception as e:
-            logger.warning("[%s] Baseline lookup failed for room %s: %s", self.name, token, e)
-            last_given = 0
-
+        last_given: Optional[int] = None
         while self._running:
             try:
-                last_given = await self._long_poll_once(token, last_given)
+                if last_given is None:
+                    last_given = await self._start_cursor(token, catchup_since)
+                else:
+                    last_given = await self._long_poll_once(token, last_given)
+                self._room_cursors[token] = last_given
                 backoff_idx = 0
             except asyncio.CancelledError:
                 return
@@ -1559,12 +1562,28 @@ class NextcloudTalkUserAdapter(BasePlatformAdapter):
             except Exception as e:
                 if not self._running:
                     return
-                logger.warning("[%s] Room %s poll error: %s", self.name, token, e)
+                logger.warning("[%s] Room %s %s error: %s", self.name, token,
+                               "poll" if last_given is not None else "baseline lookup", e)
                 backoff_idx = min(backoff_idx + 1, len(RECONNECT_BACKOFF) - 1)
                 try:
                     await asyncio.sleep(RECONNECT_BACKOFF[backoff_idx])
                 except asyncio.CancelledError:
                     return
+
+    async def _start_cursor(self, token: str, catchup_since: Optional[float]) -> int:
+        """Where to start reading: the remembered cursor, the join catch-up, or the newest message.
+
+        Raises when the hub cannot say. The caller retries; it must never guess
+        0, which reads the room from its first message and answers all of it.
+        """
+        known = self._room_cursors.get(token)
+        if known is not None:
+            return known
+        if catchup_since is not None:
+            cursor = await self._catchup_cursor(token, catchup_since)
+            if cursor is not None:
+                return cursor
+        return await self._baseline_last_given(token)
 
     async def _catchup_cursor(self, token: str, since: float) -> Optional[int]:
         """Cursor for a room joined after startup; None falls back to the baseline."""
@@ -1590,8 +1609,16 @@ class NextcloudTalkUserAdapter(BasePlatformAdapter):
             f"/ocs/v2.php/apps/spreed/api/v1/chat/{token}",
             params={"format": "json", "lookIntoFuture": 0, "limit": BASELINE_LOOKUP_LIMIT},
         )
+        if resp.status_code in (403, 404):
+            raise _FatalRoomError(f"HTTP {resp.status_code} for room {token}")
+        if resp.status_code == 304:
+            return 0  # empty room: nothing to replay
         resp.raise_for_status()
-        return int(resp.headers.get("X-Chat-Last-Given", 0) or 0)
+        given = resp.headers.get("X-Chat-Last-Given")
+        if given:
+            return int(given)
+        messages = resp.json().get("ocs", {}).get("data", []) or []
+        return max((int(m["id"]) for m in messages), default=0)
 
     async def _long_poll_once(self, token: str, last_given: int) -> int:
         resp = await self._http_client.get(
@@ -1612,8 +1639,16 @@ class NextcloudTalkUserAdapter(BasePlatformAdapter):
         next_given = int(resp.headers.get("X-Chat-Last-Given", last_given) or last_given)
         if resp.status_code == 200:
             messages = resp.json().get("ocs", {}).get("data", []) or []
+            oldest = time.time() - self._max_message_age if self._max_message_age > 0 else 0.0
+            stale = 0
             for message in messages:
+                if self._message_time(message) < oldest:
+                    stale += 1
+                    continue
                 await self._on_message(token, message)
+            if stale:
+                logger.warning("[%s] Room %s: ignored %d message(s) past the age limit",
+                               self.name, token, stale)
         return next_given
 
     # -- Inbound message handling ------------------------------------------
