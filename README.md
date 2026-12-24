@@ -446,6 +446,10 @@ before *that* timeout comes back as a connection error instead of a plain
 `NEXTCLOUD_TALK_LONG_POLL_TIMEOUT` a few seconds under your front door's
 timeout (or raise it back to `30` if nothing sits in front of Hermes).
 
+After an outage each room resumes from the last message read. As a backstop, a
+message older than `NEXTCLOUD_TALK_MAX_MESSAGE_AGE_HOURS` (default `24`, `0` =
+off) never starts a turn.
+
 ### Team roles from Nextcloud profiles (user mode)
 
 Define each agent's job on the team in Nextcloud, not on the agent's host. The
