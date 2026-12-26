@@ -4,6 +4,15 @@ All notable changes to this project are documented here. Versioning follows
 [Semantic Versioning](https://semver.org/); the version tracked is the
 combined plugin's (`plugin.yaml` at the repo root).
 
+## Unreleased (whole messages)
+
+- Unanswered messages handed over with the next turn: 32,000 characters instead of 8,000. Messages
+  that still do not fit are counted, and the turn says how many are missing and how to read them.
+- `talk_room_history` returns whole messages (they were cut at 2,000 characters without a word). A
+  page holds up to 40,000 characters; `left_out` and `note` say when older ones did not fit.
+- A thread's opening message is no longer cut at 1,500 characters, and the recap after a quiet
+  spell says when it is shortened.
+
 ## [1.18.1] - 2026-12-23
 
 ### Fixed

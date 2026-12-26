@@ -781,7 +781,7 @@ ROOM_READ_TOOLSET = "nctalk-room-read"
 ROOM_READ_ENABLE_ENV = "NEXTCLOUD_TALK_ROOM_READ_TOOLS"
 _SHARES_PATH = "/ocs/v2.php/apps/spreed/api/v1/chat/{room}/share"
 HISTORY_MAX = 100
-HISTORY_TEXT_MAX = 2000
+HISTORY_MAX_CHARS = 40000  # per call; messages are never cut, the oldest wait for the next page
 FILES_MAX = 100
 _ELSEWHERE_KEYS = ("room", OVERRIDE_ARG, "token", "chat_id")
 _access_cache: dict = {}
@@ -889,14 +889,27 @@ def talk_room_history(args: dict, **_kw: Any) -> str:
             continue
         item = {"id": m.get("id"), "time": m.get("timestamp"),
                 "author": m.get("actorDisplayName") or m.get("actorId") or "",
-                "text": text[:HISTORY_TEXT_MAX]}
+                "text": text}
         if m.get("isThread"):
             item["thread_id"] = str(m.get("threadId") or "")
         messages.append(item)
     messages.sort(key=lambda x: int(x["id"] or 0))
-    out = {"room": room, "messages": messages}
+    total, start = 0, len(messages)
+    while start and (start == len(messages) or total + len(messages[start - 1]["text"]) <= HISTORY_MAX_CHARS):
+        start -= 1
+        total += len(messages[start]["text"])
+    out = {"room": room, "messages": messages[start:]}
+    if start:
+        out["left_out"] = start
+        out["note"] = (f"{start} older message(s) of this page did not fit. Every message shown is whole. "
+                       "Call again with before_id = older_before_id to read them.")
     if messages:
-        out["older_before_id"] = str(messages[0]["id"])
+        out["older_before_id"] = str(messages[start]["id"])
+    elif data:  # only system messages (reactions, joins) on this page: older ones may still follow
+        ids = [int(m["id"]) for m in data if isinstance(m, dict) and m.get("id")]
+        if ids:
+            out["older_before_id"] = str(min(ids))
+            out["note"] = "only system messages on this page; page back for more"
     return _result(**out)
 
 
@@ -956,7 +969,8 @@ TALK_ROOM_HISTORY_SCHEMA = {
         "Read recent messages of this Nextcloud Talk room (main timeline, or one thread with "
         "thread_id), oldest first: id, time, author, text. Use it when someone refers to "
         "something said earlier here that you do not have, e.g. links or docs from a past "
-        "meeting. Page back with before_id = older_before_id." + _ROOM_ONLY),
+        "meeting, or when a turn says messages were left out. Messages are always whole; if "
+        "left_out is set, more are waiting. Page back with before_id = older_before_id." + _ROOM_ONLY),
     "parameters": {"type": "object", "properties": {
         "limit": {"type": "integer", "description": "How many messages (default 30, max 100)."},
         "thread_id": {"type": "string", "description": "Only this thread of the room."},

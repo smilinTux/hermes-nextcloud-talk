@@ -286,7 +286,7 @@ ACTOR_TYPE_BOTS = "bots"  # Talk's actorType for a webhook-bot sender
 # been saying, not just by the one line that named it.
 CONTEXT_MESSAGES_ENV = "NEXTCLOUD_TALK_CONTEXT_MESSAGES"
 DEFAULT_CONTEXT_MESSAGES = 40  # per room; 0 turns active listening off
-CONTEXT_MAX_CHARS = 8000       # oldest backlog lines are dropped past this
+CONTEXT_MAX_CHARS = 32000      # oldest backlog lines are dropped past this, and the agent is told
 
 # Threads (Talk 22+, capability "threads"). The thread id IS the root
 # message's id. One long-poll per room returns every message, thread replies
@@ -325,13 +325,14 @@ _TITLE_LINE = re.compile(r"^\s*[\[*_`]*thread title[\]*_`]*\s*[:=]\s*(.+?)[\]*_`
 HOME_THREAD_ENV = "NEXTCLOUD_TALK_HOME_CHANNEL_THREAD_ID"
 THREAD_LOOKUP_RETRY_SECONDS = 300.0  # an unknown thread root is re-read after this
 THREAD_CACHE_MAX = 2000
-THREAD_ROOT_MAX_CHARS = 1500
+THREAD_ROOT_MAX_CHARS = 32000  # Talk's own limit for one message
 # Resume: a thread idle this long gets its recent history handed back to the
 # model on the next turn, so a reset Hermes session still knows where it stood.
 THREAD_RESUME_ENV = "NEXTCLOUD_TALK_THREAD_RESUME_HOURS"
 DEFAULT_THREAD_RESUME_HOURS = 6.0
 THREAD_RESUME_LINES = 12
 THREAD_RESUME_MAX_CHARS = 3000
+THREAD_RESUME_LINE_CHARS = 600
 THREAD_HISTORY_SCAN = 100      # federated rooms: Talk does not proxy a thread-filtered read
 NOTIFY_DEFAULT = 0             # Talk Participant::NOTIFY_* (thread follow levels)
 NOTIFY_NEVER = 3               # "unfollow"; the agent uses it on its own side to mark a thread closed
@@ -515,11 +516,27 @@ def _is_agent_actor(actor: Dict[str, Optional[str]], agent_users: frozenset) -> 
     return actor_id in agent_users or actor_id.split("@", 1)[0] in agent_users
 
 
-def _with_room_context(text: str, backlog: List[str]) -> str:
+def _clip(text: str, limit: int) -> str:
+    """*text* cut to *limit* characters, saying so when something is missing."""
+    if len(text) <= limit:
+        return text
+    return f"{text[:limit]} [... cut here, {len(text) - limit} more characters]"
+
+
+def _read_hint(thread_id: Optional[str]) -> str:
+    return f"talk_room_history with thread_id {thread_id}" if thread_id else "talk_room_history"
+
+
+def _with_room_context(text: str, backlog: List[str], dropped: int = 0,
+                       thread_id: Optional[str] = None) -> str:
     """Prefix an addressed message with what the room said since the last reply."""
     if not backlog:
         return text
-    return (
+    missing = (
+        f"[{dropped} earlier message(s) since your last reply did not fit and are NOT shown here. "
+        f"Read them with {_read_hint(thread_id)} before you answer; if you cannot, say so.]\n"
+    ) if dropped else ""
+    return missing + (
         f"[Room messages since you last replied, {len(backlog)} line(s). Context only: "
         "you were not addressed in these, so do not answer them one by one.]\n"
         + "\n".join(backlog)
@@ -603,7 +620,7 @@ def _with_thread_root(text: str, title: Optional[str], root_line: Optional[str])
     head = f'[You are in the Talk thread "{title}".' if title else "[You are in a Talk thread."
     head += " Your reply goes into this thread.]"
     if root_line:
-        head += f"\n[Thread started with]\n{root_line[:THREAD_ROOT_MAX_CHARS]}"
+        head += f"\n[Thread started with]\n{_clip(root_line, THREAD_ROOT_MAX_CHARS)}"
     return f"{head}\n\n{text}"
 
 
@@ -616,7 +633,8 @@ def _idle_phrase(seconds: float) -> str:
     return "a while"
 
 
-def _with_thread_resume(text: str, lines: List[str], idle_seconds: float) -> str:
+def _with_thread_resume(text: str, lines: List[str], idle_seconds: float,
+                        thread_id: Optional[str] = None, partial: bool = False) -> str:
     """Prefix a turn in a thread that sat idle with where the thread stood.
 
     The thread's Hermes session may have been reset while it was quiet; the
@@ -626,14 +644,17 @@ def _with_thread_resume(text: str, lines: List[str], idle_seconds: float) -> str
     head = (f"[This thread was quiet for {_idle_phrase(idle_seconds)}. Start your reply with "
             "one short line recapping where it stood, then answer.]")
     if lines:
-        head += "\n[Thread so far, oldest first]\n" + "\n".join(lines)
+        note = (f"; shortened, the whole messages are in {_read_hint(thread_id)}" if partial else "")
+        head += f"\n[Thread so far, oldest first{note}]\n" + "\n".join(lines)
     return f"{head}\n\n{text}"
 
 
 def _trim_backlog(backlog: List[str], max_messages: int) -> List[str]:
-    """Cap a room's context backlog by message count, then by total size."""
+    """Cap a room's context backlog by message count, then by total size.
+
+    Messages are kept or dropped whole, and the newest one always stays."""
     backlog = backlog[-max_messages:] if max_messages > 0 else []
-    while backlog and sum(len(line) + 1 for line in backlog) > CONTEXT_MAX_CHARS:
+    while len(backlog) > 1 and sum(len(line) + 1 for line in backlog) > CONTEXT_MAX_CHARS:
         backlog = backlog[1:]
     return backlog
 
@@ -1131,6 +1152,8 @@ class NextcloudTalkUserAdapter(BasePlatformAdapter):
         )
         # room token -> unanswered "name: text" lines since the agent last replied
         self._room_context: Dict[str, List[str]] = {}
+        # same key -> how many messages were dropped from that backlog since the last reply
+        self._room_context_dropped: Dict[str, int] = {}
         # room token -> {message id: its line in _room_context}, so an edit or
         # deletion of a still-unanswered message updates the backlog in place
         self._room_context_ids: Dict[str, Dict[str, str]] = {}
@@ -1845,8 +1868,9 @@ class NextcloudTalkUserAdapter(BasePlatformAdapter):
             return
         backlog = self._room_context.pop(key, [])
         self._room_context_ids.pop(key, None)
+        dropped = self._room_context_dropped.pop(key, 0)
         if backlog:
-            event.text = _with_room_context(text, backlog)
+            event.text = _with_room_context(text, backlog, dropped, thread_id if thread is not None else None)
         if thread is not None and key not in self._thread_root_given:
             # First turn of this thread's session: say what the thread is.
             self._thread_root_given.add(key)
@@ -2186,7 +2210,11 @@ class NextcloudTalkUserAdapter(BasePlatformAdapter):
         backlog = self._room_context.setdefault(key, [])
         line = f"{name}: {text}"
         backlog.append(line)
-        self._room_context[key] = _trim_backlog(backlog, self._context_messages)
+        kept_lines = _trim_backlog(backlog, self._context_messages)
+        if len(kept_lines) < len(backlog):
+            self._room_context_dropped[key] = (
+                self._room_context_dropped.get(key, 0) + len(backlog) - len(kept_lines))
+        self._room_context[key] = kept_lines
         if msg_id:
             ids = self._room_context_ids.setdefault(key, {})
             ids[msg_id] = line
@@ -2390,7 +2418,7 @@ class NextcloudTalkUserAdapter(BasePlatformAdapter):
             if not text:
                 continue
             name = "you" if mine else (actor.get("display_name") or actor.get("id") or "someone")
-            out.append((self._message_time(m), f"- {name}: {' '.join(text.split())[:600]}"))
+            out.append((self._message_time(m), f"- {name}: {_clip(' '.join(text.split()), THREAD_RESUME_LINE_CHARS)}"))
         out.sort(key=lambda x: x[0])
         return out
 
@@ -2415,7 +2443,8 @@ class NextcloudTalkUserAdapter(BasePlatformAdapter):
         lines = [line for _, line in history][-THREAD_RESUME_LINES:]
         while lines and sum(len(line) + 1 for line in lines) > THREAD_RESUME_MAX_CHARS:
             lines = lines[1:]
-        return _with_thread_resume(text, lines, msg_at - prev_at)
+        partial = len(lines) < len(history) or any("[... cut here, " in line for line in lines)
+        return _with_thread_resume(text, lines, msg_at - prev_at, thread_id, partial)
 
     def _thread_param(self, metadata: Optional[Dict[str, Any]]) -> Optional[int]:
         """``threadId`` for an outbound post, from Hermes' send metadata (None without threads)."""
