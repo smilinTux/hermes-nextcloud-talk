@@ -499,9 +499,9 @@ def test_trim_backlog_zero_max_clears_everything():
 
 
 def test_trim_backlog_caps_by_total_chars():
-    backlog = ["x" * 5000, "y" * 5000]
+    backlog = ["x" * 20000, "y" * 20000]
     trimmed = _trim_backlog(backlog, max_messages=10)
-    assert trimmed == ["y" * 5000]
+    assert trimmed == ["y" * 20000]
 
 
 # -- _on_message end-to-end: agent loop guard, active listening, room rules -
