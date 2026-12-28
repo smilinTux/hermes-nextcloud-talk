@@ -19,10 +19,10 @@ _spec.loader.exec_module(ct)
 
 ROOM, OTHER = "u7o3gwt7", "gaquurgh"
 ACCESS = f"""
-users: [dknestri]
+users: [alice]
 rooms:
   {ROOM}: {{users: [manolo], only: false, guest_tools: [history, threads, files]}}
-  4umdv4g3: {{users: [chknestri], only: false}}
+  4umdv4g3: {{users: [kid1], only: false}}
   side1:
     users: [guest2]
     guest_tools: [files, bogus]
@@ -102,13 +102,13 @@ def test_guard_refuses_other_people_rooms_platforms_and_aimed_args(talk, monkeyp
     _in(monkeypatch)
     g = ct._guest_guard("history")
     assert g(_turn(user="stranger"), {}) is False            # not allowed in this room
-    assert g(_turn(user="chknestri"), {}) is False           # allowed only in another room
+    assert g(_turn(user="kid1"), {}) is False           # allowed only in another room
     assert g(_turn(platform="telegram"), {}) is False
     assert g(_turn(room=OTHER), {}) is False                 # turn and session disagree
     for k in ("room", "other_room", "token", "chat_id"):
         assert g(_turn(), {k: OTHER}) is False
     _in(monkeypatch, room="4umdv4g3")
-    assert ct._guest_guard("history")(_turn(user="chknestri", room="4umdv4g3"), {}) is False  # no guest_tools
+    assert ct._guest_guard("history")(_turn(user="kid1", room="4umdv4g3"), {}) is False  # no guest_tools
 
 
 def test_guard_only_opens_listed_groups_and_drops_unknown_names(talk, monkeypatch):
@@ -129,7 +129,7 @@ def test_guard_rereads_the_file(talk, monkeypatch, tmp_path):
     _in(monkeypatch)
     assert ct._guest_guard("history")(_turn(), {}) is True
     p = tmp_path / "talk-access.yaml"
-    p.write_text(f"users: [dknestri]\nrooms:\n  {ROOM}: {{users: [manolo]}}\n")
+    p.write_text(f"users: [alice]\nrooms:\n  {ROOM}: {{users: [manolo]}}\n")
     os.utime(p, (os.stat(p).st_atime, os.stat(p).st_mtime + 10))
     acc = ct._access()
     acc._checked = 0.0  # skip the 5s re-check window

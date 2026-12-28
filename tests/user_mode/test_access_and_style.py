@@ -25,7 +25,7 @@ KEY1, Talk, _native, _poll_voted = _polls.KEY1, _polls.Talk, _polls._native, _po
 _reaction, _reaction_poll, _rooms = _polls._reaction, _polls._reaction_poll, _polls._rooms
 _run, _say, _store, _wire = _polls._run, _polls._say, _polls._store, _polls._wire
 
-FED_CASEY = "mrarch@skhub.nativeassetmanagement.com"
+FED_BOB = "bob@hub.example.com"
 
 
 def _access_file(tmp_path, body):
@@ -48,8 +48,8 @@ def _adapter(tmp_path, monkeypatch, body=None, **extra):
 
 
 FILE = f"""
-users: [chef, {FED_CASEY}]
-agents: [jarvis@skhub.nativeassetmanagement.com]
+users: [chef, {FED_BOB}]
+agents: [jarvis@hub.example.com]
 rooms:
   side1:
     users: [guest1]
@@ -66,7 +66,7 @@ def test_file_overrides_allow_all_env(tmp_path, monkeypatch):
     a = _adapter(tmp_path, monkeypatch, FILE, allow_all_users="true")
     assert a._access.source == "file"
     assert a._sender_allowed("chef") and a._sender_allowed("CHEF")
-    assert a._sender_allowed(FED_CASEY) and a._sender_allowed("federated_users/" + FED_CASEY)
+    assert a._sender_allowed(FED_BOB) and a._sender_allowed("federated_users/" + FED_BOB)
     assert not a._sender_allowed("mallory")
 
 
@@ -74,7 +74,7 @@ def test_room_rules_add_or_replace(tmp_path, monkeypatch):
     a = _adapter(tmp_path, monkeypatch, FILE)
     assert a._sender_allowed("guest1", "side1") and not a._sender_allowed("guest1", "other")
     assert a._sender_allowed("solo", "only1") and not a._sender_allowed("chef", "only1")
-    assert a._sender_allowed("jarvis@skhub.nativeassetmanagement.com", "only1")  # agents always listed
+    assert a._sender_allowed("jarvis@hub.example.com", "only1")  # agents always listed
 
 
 def test_gateway_list_follows_the_file_without_touching_the_environment(tmp_path, monkeypatch):
@@ -82,7 +82,7 @@ def test_gateway_list_follows_the_file_without_touching_the_environment(tmp_path
     monkeypatch.setenv("NEXTCLOUD_TALK_ALLOW_ALL_USERS", "")
     a = _adapter(tmp_path, monkeypatch, FILE)
     ids = a.config.extra["allowed_users"].split(",")
-    assert {"chef", FED_CASEY, "jarvis@skhub.nativeassetmanagement.com", "guest1", "solo"} <= set(ids)
+    assert {"chef", FED_BOB, "jarvis@hub.example.com", "guest1", "solo"} <= set(ids)
     assert a.config.extra["allow_all_users"] is False
     # Multi-profile gateway: the process environment is shared, so it is never written.
     assert os.environ["NEXTCLOUD_TALK_ALLOWED_USERS"] == ""
@@ -160,7 +160,7 @@ def test_federated_casey_vote_counts(tmp_path, monkeypatch):
     a, talk = _adapter(tmp_path, monkeypatch, FILE), Talk()
     _rooms(a)
     _wire(a, talk)
-    _native(a, talk, voter=FED_CASEY)
+    _native(a, talk, voter=FED_BOB)
     _run(a, _poll_voted(12249, "4"))
     assert len(a.handled_events) == 1
 
@@ -235,9 +235,9 @@ def test_mini_yaml_matches_the_documented_shapes():
     text = """
 # comment
 users:
-  - dknestri        # Chef
-  - mrarch@skhub.nativeassetmanagement.com
-agents: [jarvis@skhub.nativeassetmanagement.com, lumina@x.example]
+  - alice        # Chef
+  - bob@hub.example.com
+agents: [jarvis@hub.example.com, lumina@x.example]
 rooms:
   abc1:
     users: [carol]
@@ -245,8 +245,8 @@ rooms:
   abc2: {users: [dave, erin], only: false}
 """
     data = access._mini_yaml(text)
-    assert data == {"users": ["dknestri", "mrarch@skhub.nativeassetmanagement.com"],
-                    "agents": ["jarvis@skhub.nativeassetmanagement.com", "lumina@x.example"],
+    assert data == {"users": ["alice", "bob@hub.example.com"],
+                    "agents": ["jarvis@hub.example.com", "lumina@x.example"],
                     "rooms": {"abc1": {"users": ["carol"], "only": True},
                               "abc2": {"users": ["dave", "erin"], "only": False}}}
     try:

@@ -18,7 +18,7 @@ from gateway.config import PlatformConfig
 
 ROOM = "u7o3gwt7"
 ACCESS = f"""
-users: [dknestri]
+users: [alice]
 rooms:
   {ROOM}: {{users: [manolo], only: false}}
 """
@@ -69,7 +69,7 @@ def test_file_share_actor_param_is_not_a_mention_of_someone_else():
 
 
 def test_real_mention_of_someone_else_still_counts():
-    params = {"mention-user1": {"type": "user", "id": "dknestri", "name": "Chef"}}
+    params = {"mention-user1": {"type": "user", "id": "alice", "name": "Chef"}}
     assert _mentions_someone_else("{mention-user1} can you look?", params, "lumina", "Lumina", frozenset())
 
 
@@ -95,7 +95,7 @@ def test_room_guest_bare_file_share_takes_a_turn(tmp_path, monkeypatch):
 def test_room_guest_line_kept_as_context_for_the_next_turn(tmp_path, monkeypatch):
     a = _adapter(tmp_path, monkeypatch)
     # Manny addresses Chef only: context, no turn. It must survive for Chef's next turn.
-    params = {"mention-user1": {"type": "user", "id": "dknestri", "name": "Chef"}}
+    params = {"mention-user1": {"type": "user", "id": "alice", "name": "Chef"}}
     msg = {"id": 1, "actorType": "users", "actorId": "manolo", "actorDisplayName": "Manolo",
            "message": "{mention-user1} did you see my doc?", "messageType": "comment",
            "messageParameters": params, "timestamp": 1794709000}

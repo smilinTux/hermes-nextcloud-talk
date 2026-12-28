@@ -98,7 +98,7 @@ def test_join_defaults_to_current_talk_room(sysd, monkeypatch):
 
 def test_join_requires_room_outside_talk(sysd, monkeypatch):
     monkeypatch.setenv("HERMES_SESSION_PLATFORM", "telegram")
-    monkeypatch.setenv("HERMES_SESSION_CHAT_ID", "1594678363")
+    monkeypatch.setenv("HERMES_SESSION_CHAT_ID", "1000000001")
     r = j(ct.call_join({}))
     assert "room is required" in r["error"]
     assert sysd.cmds == []
@@ -303,7 +303,7 @@ def test_talk_room_invalid_room_with_override_rejected(in_talk):
 
 def test_non_talk_context_without_room_errors(sysd, monkeypatch):
     monkeypatch.setenv("HERMES_SESSION_PLATFORM", "telegram")
-    monkeypatch.setenv("HERMES_SESSION_CHAT_ID", "-1003899092893")
+    monkeypatch.setenv("HERMES_SESSION_CHAT_ID", "-1000000000002")
     for fn in (ct.call_join, ct.call_leave):
         assert "room is required" in j(fn({}))["error"]
     assert sysd.cmds == []
@@ -311,7 +311,7 @@ def test_non_talk_context_without_room_errors(sysd, monkeypatch):
 
 def test_non_talk_context_explicit_room_needs_no_override(sysd, monkeypatch):
     monkeypatch.setenv("HERMES_SESSION_PLATFORM", "telegram")
-    monkeypatch.setenv("HERMES_SESSION_CHAT_ID", "-1003899092893")
+    monkeypatch.setenv("HERMES_SESSION_CHAT_ID", "-1000000000002")
     r = j(ct.call_join({"room": HOME}))
     assert r["room"] == HOME and "room_note" not in r
 
