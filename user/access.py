@@ -5,10 +5,10 @@ rather than by hand in ``~/.hermes/.env``. YAML or JSON, default path
 ``~/.skcapstone/agents/<agent>/config/talk-access.yaml``::
 
     users:                 # people: they can talk to the agent and answer its polls
-      - dknestri
-      - mrarch@skhub.nativeassetmanagement.com
+      - alice
+      - bob@hub.example.com
     agents:                # other agents it must hear (the agent-loop guard still applies)
-      - jarvis@skhub.nativeassetmanagement.com
+      - jarvis@hub.example.com
     rooms:                 # optional, per room token
       x7cppncn:
         users: [someone]   # added to the lists above, in this room only
@@ -19,11 +19,11 @@ rather than by hand in ``~/.hermes/.env``. YAML or JSON, default path
                            # Also: workspace (this room's shared folder), ask
                            # (ask an approver to do something)
         approval: required # optional: overrides defaults.approval for this room
-        approvers: [dknestri]  # optional: overrides defaults.approvers
+        approvers: [alice]  # optional: overrides defaults.approvers
     defaults:              # optional, for every room without its own value
       approval: required   # required: a guest's workspace write waits for an
                            # approver's thumbs up; off: it writes at once
-      approvers: [dknestri]  # who may approve; empty = the Hermes owner(s)
+      approvers: [alice]  # who may approve; empty = the Hermes owner(s)
 
 Ids compare case-insensitively. A federated person is ``user@their-server``.
 

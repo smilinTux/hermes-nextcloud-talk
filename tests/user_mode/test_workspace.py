@@ -29,13 +29,13 @@ ROOM, FAMILY = "u7o3gwt7", "4umdv4g3"
 AGENT = "hermes-bot"
 WS = "/Workshop - Chef x Manny x Lumina"
 ACCESS = f"""
-users: [dknestri]
+users: [alice]
 defaults:
   approval: required
-  approvers: [dknestri]
+  approvers: [alice]
 rooms:
   {ROOM}: {{users: [manolo], guest_tools: [history, workspace, ask]}}
-  {FAMILY}: {{users: [chknestri, janice], guest_tools: [workspace], approval: off}}
+  {FAMILY}: {{users: [kid1, janice], guest_tools: [workspace], approval: off}}
   side1: {{users: [g2], approval: maybe, approvers: [g2]}}
 """
 
@@ -51,20 +51,20 @@ class NC:
         self.shares = [
             {"share_type": 10, "share_with": ROOM, "path": WS, "item_type": "folder",
              "uid_owner": AGENT, "permissions": 15, "item_source": 20229498},
-            {"share_type": 10, "share_with": FAMILY, "path": "/Chloe's College HQ",
+            {"share_type": 10, "share_with": FAMILY, "path": "/Family HQ",
              "item_type": "folder", "uid_owner": AGENT, "permissions": 31, "item_source": 20229422},
             # not the room's workspace:
             {"share_type": 10, "share_with": ROOM, "path": f"/Talk/{ROOM}/manolo", "item_type": "folder",
              "uid_owner": AGENT, "permissions": 31, "item_source": 1},
             {"share_type": 10, "share_with": ROOM, "path": "/doc.md", "item_type": "file",
              "uid_owner": AGENT, "permissions": 31, "item_source": 2},
-            {"share_type": 0, "share_with": "dknestri", "path": "/GTD", "item_type": "folder",
+            {"share_type": 0, "share_with": "alice", "path": "/GTD", "item_type": "folder",
              "uid_owner": AGENT, "permissions": 31, "item_source": 3},
             {"share_type": 10, "share_with": ROOM, "path": "/Theirs", "item_type": "folder",
              "uid_owner": "someone", "permissions": 31, "item_source": 4},
         ]
         base = f"/remote.php/dav/files/{AGENT}"
-        self.dirs |= {base + WS, base + "/Chloe's College HQ"}
+        self.dirs |= {base + WS, base + "/Family HQ"}
         self.files[base + WS + "/README.md"] = "# Workshop\n"
 
     def ocs(self, method, path, params=None):
@@ -185,7 +185,7 @@ def test_approval_defaults_and_room_overrides():
     assert acc.approval_required(FAMILY) is False       # room: off
     assert acc.approval_required("side1") is True       # typo never turns it off
     assert acc.approval_required("unknown") is True
-    assert acc.approvers(ROOM) == frozenset({"dknestri"})
+    assert acc.approvers(ROOM) == frozenset({"alice"})
     assert acc.approvers("side1") == frozenset({"g2"})
     assert acc.guest_tools(ROOM) == frozenset({"history", "workspace", "ask"})
     bare = access.TalkAccess(None)
@@ -194,7 +194,7 @@ def test_approval_defaults_and_room_overrides():
 
 
 def test_mini_yaml_reads_the_defaults_block():
-    assert access._mini_yaml(ACCESS)["defaults"] == {"approval": "required", "approvers": ["dknestri"]}
+    assert access._mini_yaml(ACCESS)["defaults"] == {"approval": "required", "approvers": ["alice"]}
 
 
 # ---------------------------------------------------------------- tools.py
@@ -236,10 +236,10 @@ def j(s):
 def test_guest_write_waits_for_an_approver(tools):
     nc, chat = tools
     out = j(ct.talk_workspace_write({"path": "plan.md", "content": "Step 1\nStep 2"}))
-    assert out["status"] == "waiting_for_approval" and out["approvers"] == ["dknestri"]
+    assert out["status"] == "waiting_for_approval" and out["approvers"] == ["alice"]
     assert nc.writes() == []
     msg = chat.posts[0][2]["message"]
-    assert '@"dknestri"' in msg and "Manolo asks to create plan.md" in msg and "> Step 1" in msg
+    assert '@"alice"' in msg and "Manolo asks to create plan.md" in msg and "> Step 1" in msg
     rec = pollstate.find(ct._poll_store(), room=ROOM, kind="approval")[0]
     assert rec["action"] == "write" and rec["content"] == "Step 1\nStep 2"
     assert rec["requester"] == "manolo" and rec["message_id"] == out["message_id"]
@@ -255,10 +255,10 @@ def test_invalid_guest_writes_are_refused_before_asking(tools):
 def test_room_with_approval_off_writes_at_once(tools, monkeypatch):
     nc, chat = tools
     monkeypatch.setenv("HERMES_SESSION_CHAT_ID", FAMILY)
-    monkeypatch.setenv("HERMES_SESSION_USER_ID", "chknestri")
+    monkeypatch.setenv("HERMES_SESSION_USER_ID", "kid1")
     out = j(ct.talk_workspace_write({"path": "essay.md", "content": "Draft"}))
     assert out["ok"] and out["created"] and chat.posts == []
-    assert nc.files[P("essay.md", "/Chloe's College HQ")] == "Draft"
+    assert nc.files[P("essay.md", "/Family HQ")] == "Draft"
 
 
 def test_owner_turn_writes_without_approval(tools, monkeypatch):
@@ -350,12 +350,12 @@ def test_approver_thumbs_up_runs_the_write(tmp_path):
     nc = NC()
     a, posts = _adapter(tmp_path, nc)
     _request(a)
-    _react(a, "\U0001F44D", "dknestri")
+    _react(a, "\U0001F44D", "alice")
     assert nc.files[P("plan.md")] == "Step 1" and _status(a) == "approved"
-    assert "Approved by Dknestri" in posts[-1]["message"] and posts[-1]["replyTo"] == 6001
+    assert "Approved by Alice" in posts[-1]["message"] and posts[-1]["replyTo"] == 6001
     assert posts[-1]["message"].endswith("/index.php/f/777")
     assert a.handled_events == []
-    _react(a, "\U0001F44D", "dknestri", msg_id=7002)   # a second tap changes nothing
+    _react(a, "\U0001F44D", "alice", msg_id=7002)   # a second tap changes nothing
     assert len(nc.writes()) == 1
 
 
@@ -372,7 +372,7 @@ def test_thumbs_down_declines(tmp_path):
     nc = NC()
     a, posts = _adapter(tmp_path, nc)
     _request(a)
-    _react(a, "\U0001F44E", "dknestri")
+    _react(a, "\U0001F44E", "alice")
     assert nc.writes() == [] and _status(a) == "declined"
     assert "declined Manolo's request" in posts[-1]["message"]
 
@@ -381,15 +381,15 @@ def test_approved_task_is_a_turn_as_the_approver(tmp_path):
     nc = NC()
     a, _posts = _adapter(tmp_path, nc)
     _request(a, action="task")
-    _react(a, "\U0001F44D", "dknestri")
+    _react(a, "\U0001F44D", "alice")
     ev = a.handled_events[0]
     assert ev.text.startswith("[Approved request]") and "Add a Deck card" in ev.text
-    assert ev.source.user_id == "dknestri" and ev.message_id == "6001"
+    assert ev.source.user_id == "alice" and ev.message_id == "6001"
 
 
 def test_other_reactions_on_a_request_are_not_turns(tmp_path):
     nc = NC()
     a, posts = _adapter(tmp_path, nc)
     _request(a)
-    _react(a, "\U0001F389", "dknestri")  # party popper
+    _react(a, "\U0001F389", "alice")  # party popper
     assert _status(a) == "open" and posts == [] and a.handled_events == []
